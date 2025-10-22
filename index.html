@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MAPK Pathway Explorer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Chosen Palette: Calm Harmony -->
+    <!-- Application Structure Plan: The application is structured as an interactive dashboard. The left panel contains all user controls (filters, search), allowing users to refine the dataset. The main content area on the right displays the results through two views: a high-level summary chart (modulators per cancer) and a detailed, filterable data table. Clicking a table row opens a modal for deep-dive information. This design separates controls from content, providing a clear, intuitive user flow for data exploration. It empowers users to move from a broad overview to specific details seamlessly. -->
+    <!-- Visualization & Content Choices: 
+        1. Report Info: Count of MAPK modulators across cancers. -> Goal: Compare frequencies. -> Viz: Horizontal Bar Chart. -> Interaction: Hover tooltips for exact counts. -> Justification: Excellent for comparing discrete counts across categories. -> Library: Chart.js/Canvas.
+        2. Report Info: A comprehensive list of promoters and inhibitors. -> Goal: Organize & Inform. -> Presentation: Interactive HTML Table. -> Interaction: Live filtering via search and dropdowns; clicking a row shows details. -> Justification: A standard, effective way to display and interact with structured data. -> Method: Vanilla JS DOM Manipulation.
+        3. Report Info: Detailed data for a single molecule (targets, articles). -> Goal: Inform (Deep-dive). -> Presentation: Modal window. -> Interaction: Appears on table row click, has a close button. -> Justification: Keeps the main interface clean by showing detailed information on-demand without navigating away. -> Method: Vanilla JS.
+    -->
+    <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #FDFBF8;
+            color: #404040;
+        }
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            margin-left: auto;
+            margin-right: auto;
+            height: 400px;
+            max-height: 50vh;
+        }
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #FDFBF8;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #D1D5DB;
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #9CA3AF;
+        }
+        .modal-enter {
+            opacity: 0;
+            transform: scale(0.95);
+        }
+        .modal-enter-active {
+            opacity: 1;
+            transform: scale(1);
+            transition: opacity 300ms, transform 300ms;
+        }
+        .modal-leave {
+            opacity: 1;
+            transform: scale(1);
+        }
+        .modal-leave-active {
+            opacity: 0;
+            transform: scale(0.95);
+            transition: opacity 300ms, transform 300ms;
+        }
+        .backdrop-enter {
+            opacity: 0;
+        }
+        .backdrop-enter-active {
+            opacity: 1;
+            transition: opacity 300ms;
+        }
+        .backdrop-leave {
+            opacity: 1;
+        }
+        .backdrop-leave-active {
+            opacity: 0;
+            transition: opacity 300ms;
+        }
+    </style>
+</head>
+<body class="antialiased">
+
+    <div id="app" class="min-h-screen">
+        <header class="bg-white/80 backdrop-blur-md border-b border-gray-200/80 sticky top-0 z-20">
+            <div class="container mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="flex items-center justify-between h-16">
+                    <h1 class="text-xl font-bold text-gray-800">MAPK Pathway Explorer</h1>
+                </div>
+            </div>
+        </header>
+
+        <main class="container mx-auto p-4 sm:p-6 lg:p-8">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                
+                <aside class="lg:col-span-3">
+                    <div class="sticky top-24 space-y-6">
+                        <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-200/80">
+                            <h3 class="text-lg font-semibold mb-4 text-gray-700">Filters</h3>
+                            <div class="space-y-4">
+                                <div>
+                                    <label for="search" class="block text-sm font-medium text-gray-600 mb-1">Search Molecule</label>
+                                    <input type="text" id="search" placeholder="e.g., MEK1, miR-38" class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-teal-500 focus:border-teal-500 transition">
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-600 mb-2">Type</label>
+                                    <div id="type-filter" class="flex space-x-2">
+                                        <button data-type="All" class="type-btn flex-1 px-3 py-2 text-sm font-medium rounded-md transition bg-teal-600 text-white">All</button>
+                                        <button data-type="Promoter" class="type-btn flex-1 px-3 py-2 text-sm font-medium rounded-md transition bg-white text-gray-700 hover:bg-gray-50">Promoter</button>
+                                        <button data-type="Inhibitor" class="type-btn flex-1 px-3 py-2 text-sm font-medium rounded-md transition bg-white text-gray-700 hover:bg-gray-50">Inhibitor</button>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label for="cancer-filter" class="block text-sm font-medium text-gray-600 mb-1">Cancer Type</label>
+                                    <select id="cancer-filter" class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-teal-500 focus:border-teal-500 transition bg-white">
+                                        <option value="All">All Cancers</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                         <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-200/80">
+                            <h3 class="text-lg font-semibold mb-2 text-gray-700">About</h3>
+                            <p class="text-sm text-gray-600">This tool provides an interactive overview of molecules known to promote or inhibit the MAPK signaling pathway in various cancers. Use the filters to explore the data and click on any entry for detailed information and research links.</p>
+                        </div>
+                    </div>
+                </aside>
+
+                <div class="lg:col-span-9 space-y-8">
+                    <section id="summary-chart" class="bg-white p-6 rounded-xl shadow-sm border border-gray-200/80">
+                         <h2 class="text-xl font-semibold mb-4 text-gray-800">Modulators by Cancer Type</h2>
+                         <p class="text-sm text-gray-600 mb-4">This chart displays the number of known MAPK pathway promoters and inhibitors in the database for each cancer type. This provides a high-level view of where research has identified these regulatory molecules.</p>
+                        <div class="chart-container">
+                            <canvas id="cancerChart"></canvas>
+                        </div>
+                    </section>
+                    
+                    <section id="data-table" class="bg-white rounded-xl shadow-sm border border-gray-200/80 overflow-hidden">
+                        <div class="p-6 border-b border-gray-200/80">
+                            <h2 class="text-xl font-semibold text-gray-800">MAPK Modulators</h2>
+                            <p class="text-sm text-gray-600 mt-1">A comprehensive list of molecules that interact with the MAPK pathway. Use the filters to refine the list.</p>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-sm text-left text-gray-500">
+                                <thead class="text-xs text-gray-700 uppercase bg-gray-50">
+                                    <tr>
+                                        <th scope="col" class="px-6 py-3">Molecule</th>
+                                        <th scope="col" class="px-6 py-3">Type</th>
+                                        <th scope="col" class="px-6 py-3">Primary Cancer Association</th>
+                                        <th scope="col" class="px-6 py-3">Key Target</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="table-body">
+                                </tbody>
+                            </table>
+                            <div id="no-results" class="text-center py-12 text-gray-500 hidden">
+                                <p>No results found. Try adjusting your filters.</p>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <div id="modal" class="fixed inset-0 z-30 flex items-center justify-center p-4 hidden">
+        <div id="modal-backdrop" class="fixed inset-0 bg-black/40 backdrop-blur-sm"></div>
+        <div id="modal-content" class="relative bg-white w-full max-w-2xl max-h-[90vh] rounded-xl shadow-2xl flex flex-col overflow-hidden">
+            <div class="flex items-start justify-between p-5 border-b rounded-t">
+                <h3 id="modal-title" class="text-xl font-semibold text-gray-900"></h3>
+                <button id="modal-close" type="button" class="text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm p-1.5 ml-auto inline-flex items-center">
+                    <span class="w-5 h-5">✖</span>
+                </button>
+            </div>
+            <div class="p-6 space-y-6 overflow-y-auto">
+                <p id="modal-description" class="text-base leading-relaxed text-gray-600"></p>
+                <div>
+                    <h4 class="text-md font-semibold text-gray-800 mb-2">Associated Cancers:</h4>
+                    <div id="modal-cancers" class="flex flex-wrap gap-2"></div>
+                </div>
+                <div>
+                    <h4 class="text-md font-semibold text-gray-800 mb-2">Target Proteins:</h4>
+                    <div id="modal-targets" class="flex flex-wrap gap-2"></div>
+                </div>
+                <div>
+                    <h4 class="text-md font-semibold text-gray-800 mb-2">Research Articles:</h4>
+                    <ul id="modal-articles" class="space-y-2 list-disc list-inside text-gray-600"></ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const database = [
+                { id: 1, name: 'miR-382-5p', type: 'Inhibitor', cancers: ['Colorectal Cancer'], targets: ['MAPK1'], description: 'miR-382-5p inhibits proliferation and invasion by directly targeting MAPK1 in colorectal cancer cells.', articles: [{ title: 'miR-382-5p suppresses colorectal cancer progression by targeting MAPK1', url: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6122421/' }] },
+                { id: 2, name: 'Sorafenib', type: 'Inhibitor', cancers: ['Liver Cancer', 'Kidney Cancer'], targets: ['RAF-1', 'B-RAF'], description: 'A kinase inhibitor drug approved for the treatment of primary kidney cancer, advanced primary liver cancer, and radioactive iodine resistant advanced thyroid carcinoma.', articles: [{ title: 'Sorafenib in advanced hepatocellular carcinoma', url: 'https://pubmed.ncbi.nlm.nih.gov/18650514/' }] },
+                { id: 3, name: 'EGF', type: 'Promoter', cancers: ['Lung Cancer', 'Glioblastoma'], targets: ['EGFR', 'RAS'], description: 'Epidermal Growth Factor is a growth factor that stimulates cell growth, proliferation, and differentiation by binding to its receptor EGFR.', articles: [{ title: 'The role of EGF-EGFR signalling in cancer', url: 'https://www.nature.com/articles/s41416-018-0288-6' }] },
+                { id: 4, name: 'Trametinib', type: 'Inhibitor', cancers: ['Melanoma'], targets: ['MEK1', 'MEK2'], description: 'A MEK inhibitor used as a targeted therapy for the treatment of BRAF-mutated melanoma.', articles: [{ title: 'Trametinib in BRAF-mutated metastatic melanoma', url: 'https://www.nejm.org/doi/full/10.1056/nejmoa1206805' }] },
+                { id: 5, name: 'PD-L1', type: 'Promoter', cancers: ['Various'], targets: ['PI3K/AKT', 'MAPK'], description: 'Programmed death-ligand 1 can promote tumor growth by suppressing the adaptive immune system, with downstream activation of MAPK pathways in some contexts.', articles: [{ title: 'PD-L1 regulation by p-ERK1/2 in cancer cells', url: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5777627/' }] },
+                { id: 6, name: 'let-7', type: 'Inhibitor', cancers: ['Lung Cancer', 'Breast Cancer'], targets: ['RAS', 'MYC'], description: 'The let-7 family of microRNAs are well-established tumor suppressors that regulate key oncogenes, including those upstream of the MAPK pathway.', articles: [{ title: 'The let-7 family of microRNAs in cancer', url: 'https://www.nature.com/articles/nrc2859' }] },
+                { id: 7, name: 'FGF2', type: 'Promoter', cancers: ['Prostate Cancer', 'Brain Tumor'], targets: ['FGFR', 'RAS-MAPK'], description: 'Fibroblast growth factor 2 is a potent mitogen that signals through FGFRs to activate the RAS-MAPK pathway, promoting angiogenesis and cell proliferation.', articles: [{ title: 'FGF2 signaling in cancer', url: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4049813/' }] },
+                { id: 8, name: 'Selumetinib', type: 'Inhibitor', cancers: ['Thyroid Cancer', 'Neurofibromatosis'], targets: ['MEK1', 'MEK2'], description: 'An inhibitor of MEK1/2 kinases, blocking the MAPK pathway and showing efficacy in certain cancers, particularly those associated with NF1 mutations.', articles: [{ title: 'Selumetinib in Children with Inoperable Plexiform Neurofibromas', url: 'https://www.nejm.org/doi/full/10.1056/NEJMoa1912735' }] },
+                { id: 9, name: 'miR-21', type: 'Promoter', cancers: ['Glioblastoma', 'Breast Cancer'], targets: ['SPRY2', 'PTEN'], description: 'An oncomiR that promotes tumorigenesis by inhibiting tumor suppressors, which in turn leads to the activation of the MAPK and PI3K pathways.', articles: [{ title: 'MicroRNA-21: a key regulator of oncogenic processes', url: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC3988229/' }] },
+                { id: 10, name: 'Vemurafenib', type: 'Inhibitor', cancers: ['Melanoma'], targets: ['BRAF V600E'], description: 'A highly specific inhibitor of the BRAF V600E mutation, which is a key driver of the MAPK pathway in a large subset of melanomas.', articles: [{ title: 'Improved Survival with Vemurafenib in Melanoma with BRAF V600E Mutation', url: 'https://www.nejm.org/doi/full/10.1056/nejmoa1103782' }] },
+                { id: 11, name: 'HGF', type: 'Promoter', cancers: ['Liver Cancer', 'Various'], targets: ['c-MET', 'RAS'], description: 'Hepatocyte Growth Factor activates the c-MET receptor, leading to strong activation of downstream pathways including RAS-MAPK, promoting cell motility and invasion.', articles: [{ title: 'HGF/MET signaling in cancer progression', url: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4888821/' }] },
+                { id: 12, name: 'miR-143', type: 'Inhibitor', cancers: ['Colorectal Cancer', 'Osteosarcoma'], targets: ['KRAS', 'MAPK7'], description: 'Acts as a tumor suppressor by directly targeting and downregulating KRAS and MAPK7, thereby inhibiting the MAPK signaling pathway.', articles: [{ title: 'miR-143 and miR-145 in cancer', url: 'https://clinicalepigeneticsjournal.biomedcentral.com/articles/10.1186/1868-7083-4-6' }] },
+                { id: 13, name: 'TGF-β', type: 'Promoter', cancers: ['Pancreatic Cancer', 'Glioblastoma'], targets: ['TAK1', 'p38 MAPK'], description: 'Transforming growth factor beta can paradoxically promote tumor progression in advanced cancers, partly through non-canonical activation of the p38 MAPK pathway.', articles: [{ title: 'TGF-β in Cancer', url: 'https://www.cell.com/cancer-cell/fulltext/S1535-6108(02)00083-6' }] },
+                { id: 14, name: 'Cobimetinib', type: 'Inhibitor', cancers: ['Melanoma'], targets: ['MEK1', 'MEK2'], description: 'A potent and selective MEK inhibitor, often used in combination with BRAF inhibitors to overcome resistance.', articles: [{ title: 'Cobimetinib for BRAF V600-mutant melanoma', url: 'https://www.thelancet.com/journals/lanonc/article/PIIS1470-2045(15)00093-X/fulltext' }] }
+            ];
+
+            const state = {
+                searchTerm: '',
+                type: 'All',
+                cancer: 'All',
+            };
+
+            let cancerChart;
+
+            const tableBody = document.getElementById('table-body');
+            const noResults = document.getElementById('no-results');
+            const searchInput = document.getElementById('search');
+            const typeFilter = document.getElementById('type-filter');
+            const cancerFilter = document.getElementById('cancer-filter');
+            
+            const modal = document.getElementById('modal');
+            const modalBackdrop = document.getElementById('modal-backdrop');
+            const modalContent = document.getElementById('modal-content');
+            const modalClose = document.getElementById('modal-close');
+            const modalTitle = document.getElementById('modal-title');
+            const modalDescription = document.getElementById('modal-description');
+            const modalCancers = document.getElementById('modal-cancers');
+            const modalTargets = document.getElementById('modal-targets');
+            const modalArticles = document.getElementById('modal-articles');
+
+            function init() {
+                populateCancerFilter();
+                renderTable();
+                renderChart();
+                setupEventListeners();
+            }
+
+            function setupEventListeners() {
+                searchInput.addEventListener('input', (e) => {
+                    state.searchTerm = e.target.value.toLowerCase();
+                    renderTable();
+                });
+
+                typeFilter.addEventListener('click', (e) => {
+                    if (e.target.tagName === 'BUTTON') {
+                        state.type = e.target.dataset.type;
+                        document.querySelectorAll('.type-btn').forEach(btn => {
+                            btn.classList.remove('bg-teal-600', 'text-white');
+                            btn.classList.add('bg-white', 'text-gray-700', 'hover:bg-gray-50');
+                        });
+                        e.target.classList.add('bg-teal-600', 'text-white');
+                        e.target.classList.remove('bg-white', 'text-gray-700', 'hover:bg-gray-50');
+                        renderTable();
+                    }
+                });
+
+                cancerFilter.addEventListener('change', (e) => {
+                    state.cancer = e.target.value;
+                    renderTable();
+                });
+
+                modalClose.addEventListener('click', closeModal);
+                modalBackdrop.addEventListener('click', closeModal);
+            }
+            
+            function filterData() {
+                return database.filter(item => {
+                    const searchMatch = state.searchTerm === '' || 
+                                      item.name.toLowerCase().includes(state.searchTerm) || 
+                                      item.targets.some(t => t.toLowerCase().includes(state.searchTerm));
+                    const typeMatch = state.type === 'All' || item.type === state.type;
+                    const cancerMatch = state.cancer === 'All' || item.cancers.includes(state.cancer);
+                    return searchMatch && typeMatch && cancerMatch;
+                });
+            }
+
+            function renderTable() {
+                const filtered = filterData();
+                tableBody.innerHTML = '';
+
+                if (filtered.length === 0) {
+                    noResults.classList.remove('hidden');
+                    return;
+                }
+                noResults.classList.add('hidden');
+
+                filtered.forEach(item => {
+                    const row = document.createElement('tr');
+                    row.className = 'bg-white border-b hover:bg-teal-50/50 cursor-pointer transition-colors duration-150';
+                    row.dataset.id = item.id;
+                    row.innerHTML = `
+                        <td class="px-6 py-4 font-medium text-gray-900 whitespace-nowrap">${item.name}</td>
+                        <td class="px-6 py-4">
+                            <span class="px-2 py-1 text-xs font-semibold rounded-full ${item.type === 'Inhibitor' ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}">
+                                ${item.type}
+                            </span>
+                        </td>
+                        <td class="px-6 py-4">${item.cancers[0]}</td>
+                        <td class="px-6 py-4">${item.targets[0]}</td>
+                    `;
+                    row.addEventListener('click', () => showModal(item.id));
+                    tableBody.appendChild(row);
+                });
+            }
+
+            function populateCancerFilter() {
+                const cancers = [...new Set(database.flatMap(item => item.cancers))].sort();
+                cancers.forEach(cancer => {
+                    const option = document.createElement('option');
+                    option.value = cancer;
+                    option.textContent = cancer;
+                    cancerFilter.appendChild(option);
+                });
+            }
+            
+            function showModal(id) {
+                const item = database.find(d => d.id === id);
+                if (!item) return;
+
+                modalTitle.textContent = item.name;
+                modalDescription.textContent = item.description;
+
+                modalCancers.innerHTML = item.cancers.map(c => `<span class="bg-gray-100 text-gray-800 text-xs font-medium px-2.5 py-0.5 rounded-full">${c}</span>`).join('');
+                modalTargets.innerHTML = item.targets.map(t => `<span class="bg-blue-100 text-blue-800 text-xs font-medium px-2.5 py-0.5 rounded-full">${t}</span>`).join('');
+                modalArticles.innerHTML = item.articles.map(a => `<li><a href="${a.url}" target="_blank" rel="noopener noreferrer" class="text-teal-600 hover:underline">${a.title}</a></li>`).join('');
+
+                modal.classList.remove('hidden');
+                modalBackdrop.classList.add('backdrop-enter', 'backdrop-enter-active');
+                modalContent.classList.add('modal-enter', 'modal-enter-active');
+                setTimeout(() => {
+                    modalBackdrop.classList.remove('backdrop-enter', 'backdrop-enter-active');
+                    modalContent.classList.remove('modal-enter', 'modal-enter-active');
+                }, 300);
+            }
+
+            function closeModal() {
+                modalBackdrop.classList.add('backdrop-leave', 'backdrop-leave-active');
+                modalContent.classList.add('modal-leave', 'modal-leave-active');
+                setTimeout(() => {
+                    modal.classList.add('hidden');
+                    modalBackdrop.classList.remove('backdrop-leave', 'backdrop-leave-active');
+                    modalContent.classList.remove('modal-leave', 'modal-leave-active');
+                }, 300);
+            }
+
+            function renderChart() {
+                const ctx = document.getElementById('cancerChart').getContext('2d');
+                const cancerCounts = {};
+                database.forEach(item => {
+                    item.cancers.forEach(cancer => {
+                        if (!cancerCounts[cancer]) {
+                            cancerCounts[cancer] = { promoters: 0, inhibitors: 0 };
+                        }
+                        if (item.type === 'Promoter') {
+                            cancerCounts[cancer].promoters++;
+                        } else {
+                            cancerCounts[cancer].inhibitors++;
+                        }
+                    });
+                });
+                
+                const sortedCancers = Object.keys(cancerCounts).sort((a, b) => {
+                    const totalA = cancerCounts[a].promoters + cancerCounts[a].inhibitors;
+                    const totalB = cancerCounts[b].promoters + cancerCounts[b].inhibitors;
+                    return totalB - totalA;
+                });
+                
+                const labels = sortedCancers;
+                const promoterData = labels.map(cancer => cancerCounts[cancer].promoters);
+                const inhibitorData = labels.map(cancer => cancerCounts[cancer].inhibitors);
+
+                if(cancerChart) {
+                    cancerChart.destroy();
+                }
+
+                cancerChart = new Chart(ctx, {
+                    type: 'bar',
+                    data: {
+                        labels: labels,
+                        datasets: [
+                            {
+                                label: 'Inhibitors',
+                                data: inhibitorData,
+                                backgroundColor: 'rgba(239, 68, 68, 0.6)',
+                                borderColor: 'rgba(239, 68, 68, 1)',
+                                borderWidth: 1
+                            },
+                            {
+                                label: 'Promoters',
+                                data: promoterData,
+                                backgroundColor: 'rgba(16, 185, 129, 0.6)',
+                                borderColor: 'rgba(16, 185, 129, 1)',
+                                borderWidth: 1
+                            }
+                        ]
+                    },
+                    options: {
+                        indexAxis: 'y',
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                            x: {
+                                stacked: true,
+                                grid: {
+                                    drawOnChartArea: false,
+                                    color: '#E5E7EB'
+                                }
+                            },
+                            y: {
+                                stacked: true,
+                                grid: {
+                                    color: '#F3F4F6'
+                                }
+                            }
+                        },
+                        plugins: {
+                            legend: {
+                                position: 'top',
+                            },
+                            tooltip: {
+                                mode: 'index',
+                                intersect: false,
+                            },
+                        },
+                    }
+                });
+            }
+
+            init();
+        });
+    </script>
+</body>
+</html>
